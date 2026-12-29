@@ -2,6 +2,38 @@
 
 > 版本号以 `package.json` 与 npm 上的 `latest` 为准；本项目仍在持续改进。以下按日期记录每次改动。
 
+### 2026-12-29
+
+#### Fixed
+- **DSH 0.3.0-rc.5: the per-session model choice now lands before the step is
+  prepared.** DSH fixes a step's provider/model at step preparation, and an
+  `agent/request` listener that proposes another route now throws ("use
+  agent.model.select() before step preparation"). The listener was replaced by
+  an `agent/created` listener that compares `agent.model.current()` with the
+  enforced route and calls `agent.model.select({ provider, model,
+  reasoningEffort? })`. `auto` and `manual` still win over the caller's route;
+  `inherit` leaves the child alone; top-level agents are never touched.
+- **The capability check reads the current model-selection setting.** The
+  `subagentModelSelectionPolicy` session projection was removed in 0.2.2-rc.3;
+  `checkDispatchCapabilities` now reads
+  `ctx.subagentModelSelection.allowedRoutes()` (an array means selection is on,
+  `undefined` means off, a failure is unknown) and passes the authorized routes
+  to the route advice, so a recommendation names the route again.
+- **The composer picker's model list comes from `remote.models.catalog()`.**
+  DSH 0.2.3-alpha.3 moved the deployment model catalog out of the `session`
+  Remote namespace; the picker tries `models.catalog()` first and falls back to
+  `session.modelCatalog()` for older hosts, and declares `remote.models` in its
+  inject list.
+
+#### Changed
+- `@deepseek-ai/dsh-llm` peer `>=0.2.0-rc.2 <0.4.0` and
+  `@deepseek-ai/dsh-typert-protocol` peer `>=0.1.7-rc.2 <0.4.0`, so the
+  compatibility gate admits DSH 0.3.x.
+- Tests cover the new contract: `agent/request` is no longer registered, a
+  manual pick and the Jev `auto` route are applied through `agent.model.select`,
+  an equal route is not re-selected, and an inheriting or top-level agent is
+  left alone.
+
 ### 2026-10-13
 
 #### Added

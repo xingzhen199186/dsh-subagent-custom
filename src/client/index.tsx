@@ -51,10 +51,11 @@ function wireLocale(ctx: any): void {
 }
 
 export const name = 'dsh-subagent-custom'
-// `remote.session` belongs here, at the plugin's own gate, not in a nested
-// inject: the Host-generation model catalogue lives behind it, and a nested
-// inject that never resolves would silently skip the registrations below.
-export const inject = ['slots', 'locale', 'remote', 'remote.session']
+// The model catalogue is a Remote namespace: `models` since DSH 0.2.3-alpha.3,
+// `session` before that (kept as a fallback read in the picker). Both belong
+// at the plugin's own gate, not in a nested inject: a nested inject that never
+// resolves would silently skip the registrations below.
+export const inject = ['slots', 'locale', 'remote', 'remote.session', 'remote.models']
 
 /**
  * DSH 0.1.7+ — the plugin manager page asks for this row's configuration.

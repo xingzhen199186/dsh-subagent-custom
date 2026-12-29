@@ -426,10 +426,10 @@ function capableServices() {
   return {
     tools: { get: (name) => (name === "subagent" || name === "subagent_fork" ? { name } : undefined) },
     subagents: { getProvider: (name) => ({ name }), resolveMaxDepth: () => 8 },
-    sessionProjections: {
-      stateOf: (session, key) => (key === "subagentModelSelectionPolicy"
-        ? [{ provider: "openrouter", model: "deepseek-v4-flash" }, { provider: "openrouter", model: "qwen3.8-flash" }]
-        : undefined),
+    // DSH 0.2.2-rc.3: the per-session policy projection is gone; the current
+    // Host setting is read on every call. `undefined` means selection is off.
+    subagentModelSelection: {
+      allowedRoutes: () => [{ provider: "openrouter", model: "deepseek-v4-flash" }, { provider: "openrouter", model: "qwen3.8-flash" }],
     },
   };
 }
@@ -442,16 +442,19 @@ function stepInput(text) {
   };
 }
 
-test("host: apply registers the pre-step router and the request override", async () => {
+test("host: apply registers the pre-step router and the agent/created model selection", async () => {
   const on = fakeContext();
   await apply(on, { mode: "auto", mock: true });
   assert.equal(on.calls.length, 2);
   assert.equal(on.calls[0].event, "agent/pre-step");
   assert.deepEqual(on.calls[0].options, { prepend: true });
   // The enforcement channel is registered unconditionally too: which model a
-  // subagent runs on is decided per request from the live configuration, so a
-  // session that inherits simply finds nothing to rewrite.
-  assert.equal(on.calls[1].event, "agent/request");
+  // subagent runs on is chosen at agent/created from the live configuration,
+  // so a session that inherits simply finds nothing to select.
+  assert.equal(on.calls[1].event, "agent/created");
+  // DSH 0.3.0 rejects an agent/request listener that changes provider/model
+  // (step preparation fixes the selection first), so it must not be registered.
+  assert.ok(!on.calls.some((call) => call.event === "agent/request"));
   // `off` keeps the listener (so a UI mode change reaches the next turn
   // without a restart) but the first line of the body returns untouched —
   // verified by the zero-cost turn test below.
@@ -459,7 +462,83 @@ test("host: apply registers the pre-step router and the request override", async
   await apply(off, { mode: "off" });
   assert.equal(off.calls.length, 2);
   assert.equal(off.calls[0].event, "agent/pre-step");
-  assert.equal(off.calls[1].event, "agent/request");
+  assert.equal(off.calls[1].event, "agent/created");
+});
+
+/** One subagent agent with a live model handle, as agent/created receives it. */
+function subagentAgent({ parent = "session-parent", id = "session-child", depth = 1, current } = {}) {
+  const calls = [];
+  return {
+    calls,
+    agent: {
+      id,
+      options: { subagentDepth: depth, provider: "main", model: "main-model" },
+      session: { id, header: { origin: "subagent", parentSession: parent, delegationDepth: depth } },
+      model: {
+        current: () => current,
+        select: (selection) => calls.push(selection),
+      },
+    },
+  };
+}
+
+test("host: agent/created selects the manual pick for a child of a manual session", async () => {
+  const ctx = fakeContext();
+  const input = {
+    mode: "auto",
+    mock: true,
+    selections: { "session-parent": { mode: "manual", provider: "openrouter", model: "qwen3.8-flash" } },
+  };
+  await apply(ctx, input, { services: capableServices() });
+  const handler = ctx.calls.find((call) => call.event === "agent/created").handler;
+  const { agent, calls } = subagentAgent({ current: { provider: "main", model: "main-model" } });
+
+  handler({ agent });
+  assert.deepEqual(calls, [{ provider: "openrouter", model: "qwen3.8-flash" }]);
+});
+
+test("host: agent/created selects the Jev route in auto mode and does not re-select an equal one", async () => {
+  const ctx = fakeContext();
+  const input = { mode: "auto", mock: true, selections: { "session-parent": { mode: "auto" } } };
+  await apply(ctx, input, { services: capableServices() });
+  const preStep = ctx.calls.find((call) => call.event === "agent/pre-step").handler;
+  const created = ctx.calls.find((call) => call.event === "agent/created").handler;
+
+  // One parent turn records the route Jev assigned (mock Jev).
+  const messages = [{ role: "user", content: [{ type: "text", text: "rename the config keys everywhere" }] }];
+  await preStep(
+    { agent: { session: { id: "session-parent", header: { origin: "user" } }, cwd: "/w" }, messages, signal: { aborted: false } },
+    async () => ({ kind: "enter", messages }),
+  );
+
+  const first = subagentAgent({ current: { provider: "main", model: "main-model" } });
+  created({ agent: first.agent });
+  assert.deepEqual(first.calls, [{ provider: "openrouter", model: "qwen3.8-flash" }]);
+
+  const second = subagentAgent({ current: { provider: "openrouter", model: "qwen3.8-flash" } });
+  created({ agent: second.agent });
+  assert.deepEqual(second.calls, [], "an already-selected route is not selected again");
+});
+
+test("host: agent/created leaves an inheriting session's child and top-level agents alone", async () => {
+  const ctx = fakeContext();
+  await apply(ctx, {
+    mode: "auto",
+    mock: true,
+    selections: { "session-parent": { mode: "inherit" } },
+  }, { services: capableServices() });
+  const created = ctx.calls.find((call) => call.event === "agent/created").handler;
+
+  const child = subagentAgent({ current: { provider: "main", model: "main-model" } });
+  created({ agent: child.agent });
+  assert.deepEqual(child.calls, [], "inherit: nothing is selected");
+
+  const top = subagentAgent({ depth: 0, current: { provider: "main", model: "main-model" } });
+  top.agent.session.header.origin = "user";
+  top.agent.session.header.delegationDepth = 0;
+  top.agent.options.subagentDepth = 0;
+  created({ agent: top.agent });
+  assert.deepEqual(top.calls, [], "a top-level agent is never touched");
 });
 
 test("host: a delegating verdict appends one source-attributed message", async () => {
@@ -691,11 +770,29 @@ test("capabilities: model-selection policy classifies the route advice", () => {
   assert.deepEqual(routeAdviceFor("fixed", route), { kind: "child-default" });
   assert.deepEqual(routeAdviceFor("unknown", route), { kind: "allowlist", route });
 
-  const projections = { stateOf: (session, key) => (
-    key === "subagentModelSelectionPolicy" ? [{ provider: "openrouter", model: "qwen3.8-flash" }] : undefined
-  ) };
-  const services = { ...capableServices(), sessionProjections: projections };
-  assert.equal(checkDispatchCapabilities(services, { session: {} }).routePolicy, "named");
+  // DSH 0.2.2-rc.3: read the live Host setting instead of a session projection.
+  const allowed = [{ provider: "openrouter", model: "qwen3.8-flash" }];
+  const named = checkDispatchCapabilities(
+    { ...capableServices(), subagentModelSelection: { allowedRoutes: () => allowed } },
+    { session: {} },
+  );
+  assert.equal(named.routePolicy, "named");
+  assert.deepEqual(named.policyRoutes, allowed);
+
+  const off = checkDispatchCapabilities(
+    { ...capableServices(), subagentModelSelection: { allowedRoutes: () => undefined } },
+    { session: {} },
+  );
+  assert.equal(off.routePolicy, "fixed"); // selection disabled
+
+  const broken = checkDispatchCapabilities(
+    { ...capableServices(), subagentModelSelection: { allowedRoutes: () => { throw new Error("bad settings"); } } },
+    { session: {} },
+  );
+  assert.equal(broken.routePolicy, "unknown");
+
+  const missing = checkDispatchCapabilities({ ...capableServices(), subagentModelSelection: undefined }, { session: {} });
+  assert.equal(missing.routePolicy, "unknown");
 });
 
 test("host: an explicit /route with no subagent setup gets a diagnostic, not a Jev call", async () => {

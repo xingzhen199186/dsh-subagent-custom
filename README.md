@@ -50,7 +50,7 @@
 
 ## ✨ 核心特性 (Features)
 
-- ⚡ **底层请求级硬性改写**：基于 DSH 核心钩子 `agent/request` 拦截请求，直接改写子代理的 `provider`、`model` 与 `reasoningEffort`，覆盖调用方的默认传参，确保调度决策百分之百落地。
+- ⚡ **子代理创建时选定模型**：在子代理建好、第一步开始之前（`agent/created`）用 `agent.model.select()` 选定 `provider`、`model` 与 `reasoningEffort`，覆盖调用方的默认传参，确保调度决策百分之百落地。（DSH 0.3.0 起 `agent/request` 已不能改模型。）
 - 💬 **角色前置提示词**：每个角色可以带一条只喂给它的前置提示词，以一条消息注入、先于任务；只在 Jev 自动分配（`auto`）时生效，且对同一个子代理只注入一次。
 - 🧠 **Jev 语义极速判型**：接入 Jev 判定模型，对任务类别（Task Class）、工作量（Effort）、爆炸半径（Blast Radius）与高危属性（Risky）展开结构化判定，毫秒级得出评估结果。
 - 🎛️ **双层管控开关解耦**：
@@ -247,10 +247,10 @@ dsh plugin --profile web add dsh-subagent-custom
                                                                                                    │
                                                                                                    ▼
                                                                                    ┌───────────────────────────────┐
-                                                                                   │ Hook: agent/request 强制拦截  │
+                                                                                   │ Hook: agent/created 选模型    │
                                                                                    │ 会话若为 auto/manual:         │
-                                                                                   │ 强制改写 provider, model,     │
-                                                                                   │ reasoningEffort               │
+                                                                                   │ agent.model.select(provider,  │
+                                                                                   │   model, reasoningEffort)     │
                                                                                    │ (若配置前置提示词则首步注入)  │
                                                                                    └───────────────────────────────┘
 ```
@@ -353,4 +353,3 @@ node scripts/build-client.mjs
 本项目依据 [MIT License](LICENSE) 开放源代码。
 
 ---
-

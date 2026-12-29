@@ -105,7 +105,22 @@ export function SubagentModelPicker(props: SubagentModelPickerProps): React.Reac
     let live = true
     void (async () => {
       try {
-        const res = await remote?.session?.modelCatalog?.()
+        // DSH 0.2.3-alpha.3 moved the model catalog from `session.modelCatalog`
+        // to the `models` Remote namespace (`models.catalog()`); a build that
+        // predates the move keeps the old call as a fallback.
+        let res: any
+        try {
+          res = await remote?.models?.catalog?.()
+        } catch {
+          res = undefined
+        }
+        if (res === undefined) {
+          try {
+            res = await remote?.session?.modelCatalog?.()
+          } catch {
+            res = undefined
+          }
+        }
         if (live && res?.ok === true) setGroups(Array.isArray(res.value?.groups) ? res.value.groups : [])
       } catch {
         // No catalogue means no manual pick; inherit and auto still work.

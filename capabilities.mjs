@@ -10,10 +10,12 @@
  * against the live services; session or setup changes take effect on the
  * next turn without a restart.
  *
- * The model-selection policy is also read here: when it is off, the subagent
- * tool takes no model argument and the recommendation must not name one
- * (the session's configured child default applies); when it is on, a named
- * route is only recommended if the session's allowlist contains it.
+ * The model-selection policy is read here from the current Host setting
+ * (`subagentModelSelection.allowedRoutes()`): DSH 0.2.2-rc.3 removed the
+ * per-session projection, so every session follows the live setting. When it
+ * is off, the subagent tool takes no model argument and the recommendation
+ * must not name one (the configured child default applies); when it is on, a
+ * named route is only recommended if the allowlist contains it.
  *
  * @module dsh-subagent-custom/capabilities
  */
@@ -46,19 +48,19 @@ function tryCall(fn) {
 
 /**
  * Verify this agent can delegate before any Jev call is made.
- * @param services - `{ tools, subagents, sessionProjections }` as resolved
+ * @param services - `{ tools, subagents, subagentModelSelection }` as resolved
  *   from the host at request time (each may be undefined).
  * @param agent - the agent asking for the routing verdict.
  * @param delegationTools - the `{ toolName, provider }` list to probe, from
  *   `config.delegationTools` (a preset may configure a custom toolName, so
  *   the defaults alone would report a working custom setup unavailable).
- * @returns `{ ok, missing, routePolicy, toolName }` where `routePolicy` is
+ * @returns `{ ok, missing, routePolicy, policyRoutes, toolName }` where `routePolicy` is
  *   `"named"` (allowlist present — a named route may be checked against it),
  *   `"fixed"` (model selection off — recommend the child default without
  *   naming a model), or `"unknown"` (policy unreadable).
  */
 export function checkDispatchCapabilities(services, agent, delegationTools = DELEGATION_TOOLS) {
-  const { tools, subagents, sessionProjections } = services ?? {};
+  const { tools, subagents, subagentModelSelection } = services ?? {};
   const missing = [];
 
   const visible = (delegationTools ?? DELEGATION_TOOLS).filter(({ toolName }) => (
@@ -82,21 +84,27 @@ export function checkDispatchCapabilities(services, agent, delegationTools = DEL
     }
   }
 
-  // Policy semantics per dsh-tool-subagent: a recorded projection holds the
-  // session's allowlist (model selection on); an absent or null state means
-  // the fixed-route definition (model selection off, the tool takes no model
-  // argument). An unreadable registry is "unknown" — never guess a model.
+  // Policy semantics per dsh-tool-subagent: the Host setting is read on every
+  // call. `allowedRoutes()` returns the authorized routes (model selection on)
+  // or undefined when selection is disabled (the fixed-route definition).
+  // An unreadable service is "unknown" — never guess a model.
   let routePolicy = "unknown";
-  if (sessionProjections?.stateOf !== undefined) {
+  let policyRoutes;
+  if (typeof subagentModelSelection?.allowedRoutes === "function") {
     try {
-      const policy = sessionProjections.stateOf(agent?.session, "subagentModelSelectionPolicy");
-      routePolicy = Array.isArray(policy) ? "named" : "fixed";
+      const allowed = subagentModelSelection.allowedRoutes();
+      if (Array.isArray(allowed)) {
+        routePolicy = "named";
+        policyRoutes = allowed;
+      } else {
+        routePolicy = "fixed";
+      }
     } catch {
       routePolicy = "unknown";
     }
   }
 
-  return { ok: missing.length === 0, missing, routePolicy, toolName: visible[0]?.toolName ?? null };
+  return { ok: missing.length === 0, missing, routePolicy, policyRoutes, toolName: visible[0]?.toolName ?? null };
 }
 
 /**

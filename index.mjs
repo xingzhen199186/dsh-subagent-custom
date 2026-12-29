@@ -39,7 +39,7 @@ import { join } from "node:path";
 import { PLUGIN_NAME, PLUGIN_SOURCE_KIND, planAdoption, resolveConfig } from "./config.mjs";
 import { SELECTION_MODES } from "./src/shared/config.mjs";
 import { installSettings, readConfig } from "./src/host/index.js";
-import { checkDispatchCapabilities, routeAdviceFor } from "./capabilities.mjs";
+import { checkDispatchCapabilities, delegationDepthOf, routeAdviceFor } from "./capabilities.mjs";
 import { classify, resolveApiKeyFrom } from "./jev.mjs";
 import { buildState, decide, findTrigger, redact, renderErrorMessage, renderUnavailableMessage, renderVerdictMessage } from "./verdict.mjs";
 
@@ -532,7 +532,7 @@ export async function apply(ctx, input = {}, deps = {}) {
       const services = deps.services ?? {
         tools: ctx.get("tools"),
         subagents: ctx.get("subagents"),
-        sessionProjections: ctx.get("sessionProjections"),
+        subagentModelSelection: ctx.get("subagentModelSelection"),
       };
       const capabilities = checkDispatchCapabilities(services, agent, config.delegationTools);
       if (!capabilities.ok) {
@@ -597,9 +597,7 @@ export async function apply(ctx, input = {}, deps = {}) {
         // recommendation defers to the child default or the session
         // allowlist. Re-read at request time.
         const selectedTool = (config.delegationTools ?? []).find((tool) => tool.toolName === capabilities.toolName);
-        const routeAdvice = routeAdviceFor(capabilities.routePolicy, outcome.route, capabilities.routePolicy === "named"
-          ? services.sessionProjections?.stateOf?.(agent?.session, "subagentModelSelectionPolicy")
-          : undefined, capabilities.toolName, selectedTool?.provider);
+        const routeAdvice = routeAdviceFor(capabilities.routePolicy, outcome.route, capabilities.policyRoutes, capabilities.toolName, selectedTool?.provider);
         addition = await buildMessage(renderVerdictMessage(outcome, config, { preview: trigger?.action === "preview", routeAdvice }));
       } else if (outcome.action === "error" && trigger !== null) {
         // Only an explicit request hears about it: in `auto` mode an ordinary
@@ -649,57 +647,81 @@ export async function apply(ctx, input = {}, deps = {}) {
     }
   }, { prepend: true });
 
-  // The only place a subagent's model can be rewritten, and it wins over
-  // whatever the caller passed — including a route the main agent named itself.
-  // That is what makes `auto` and `manual` enforcement rather than advice.
+  // The only place a subagent's model can be chosen, and it wins over whatever
+  // the caller passed — including a route the main agent named itself. That is
+  // what makes `auto` and `manual` enforcement rather than advice.
+  //
+  // It runs at `agent/created`, before the child's first step is prepared:
+  // DSH 0.3.0 fixes a step's provider/model at step preparation and rejects an
+  // `agent/request` listener that proposes another route (it throws "use
+  // agent.model.select() before step preparation"). `agent.model` is assigned
+  // when the Agent is constructed, so `select()` is safe here.
   //
   // Registered after the pre-step listener so the two never share a position in
   // a context that records them in order.
-  ctx.on("agent/request", async (payload, next) => {
-    const config = await next();
-    const agent = payload.agent;
-    const depth = agent?.options?.subagentDepth;
-    if (typeof depth !== "number" || depth < 1) return config;
-    // Which session's selector state governs this child.
-    //
-    // The DIRECT parent first, and only then the root walk. The walk needs the
-    // live agent registry, which is not always populated — and when it fails it
-    // returns the session's own id instead. That is how the selector came to
-    // write under one id while enforcement looked up another, so a subagent ran
-    // on the caller's model with the assignment silently unused. The parent
-    // named in the child's own header is the session that spawned it, which is
-    // exactly the session whose selector state applies.
-    const parentSession = agent?.session?.header?.parentSession;
-    const parentOwnsState = typeof parentSession === "string" && selections()[parentSession] !== undefined;
-    const direct = parentOwnsState ? parentSession : rootSessionIdOf(agent, ctx.get("agents"));
-    if (direct === undefined) return config;
-    // One key for the whole handler: enforcement, the ledger and the route all
-    // have to agree, or a value written under one id is searched for under
-    // another and the assignment quietly does nothing.
-    const sessionId = sessionKey(direct);
-    const route = enforcedRoute(sessionId);
-    // Record what the child is about to run on EITHER WAY. Recording only when
-    // this plugin enforces a route would leave the ledger empty for a session
-    // that simply inherits — which reads as "the feature is broken" when in fact
-    // nothing was ever written.
-    //
-    // Enforcement is unconditional: the route the plugin assigned wins over
-    // whatever the caller passed. If that model cannot run, that is a model
-    // availability problem to fix where the model is configured — not a reason
-    // to quietly fall back and make the assignment decorative.
-    const overridden = route === null ? config : { ...config, provider: route.provider, model: route.model };
-    if (route !== null && route.reasoningEffort !== undefined) overridden.reasoningEffort = route.reasoningEffort;
-    else if (route !== null) delete overridden.reasoningEffort;
-    // Fire-and-forget: the record is a convenience, and the request must not
-    // wait on a settings write.
-    void recordDispatch(sessionId, {
-      at: new Date().toISOString(),
-      role: routes.get(sessionId)?.role ?? "",
-      provider: overridden.provider ?? "",
-      model: overridden.model ?? "",
-      child: agent?.session?.id ?? "",
-    });
-    return overridden;
+  ctx.on("agent/created", ({ agent } = {}) => {
+    try {
+      const header = agent?.session?.header;
+      if (delegationDepthOf(agent) < 1 && header?.origin !== "subagent") return;
+      // Which session's selector state governs this child.
+      //
+      // The DIRECT parent first, and only then the root walk. The walk needs the
+      // live agent registry, which is not always populated — and when it fails it
+      // returns the session's own id instead. That is how the selector came to
+      // write under one id while enforcement looked up another, so a subagent ran
+      // on the caller's model with the assignment silently unused. The parent
+      // named in the child's own header is the session that spawned it, which is
+      // exactly the session whose selector state applies.
+      const parentSession = header?.parentSession;
+      const parentOwnsState = typeof parentSession === "string" && selections()[parentSession] !== undefined;
+      const direct = parentOwnsState ? parentSession : rootSessionIdOf(agent, ctx.get("agents"));
+      if (direct === undefined) return;
+      // One key for the whole handler: enforcement, the ledger and the route all
+      // have to agree, or a value written under one id is searched for under
+      // another and the assignment quietly does nothing.
+      const sessionId = sessionKey(direct);
+      const route = enforcedRoute(sessionId);
+
+      const model = agent?.model;
+      const current = typeof model?.current === "function" ? model.current() : undefined;
+      let provider = current?.provider ?? agent?.options?.provider ?? "";
+      let modelId = current?.model ?? agent?.options?.model ?? "";
+
+      if (route !== null) {
+        const target = { provider: route.provider, model: route.model };
+        if (route.reasoningEffort !== undefined) target.reasoningEffort = route.reasoningEffort;
+        const same = current !== undefined
+          && current.provider === target.provider
+          && current.model === target.model
+          && (current.reasoningEffort ?? undefined) === (target.reasoningEffort ?? undefined);
+        if (!same && typeof model?.select === "function") {
+          model.select(target);
+          provider = target.provider;
+          modelId = target.model;
+        } else if (!same) {
+          logger.warn?.(`${PLUGIN_NAME}: this build exposes no agent.model.select — subagent ${agent?.session?.id ?? ""} runs on its caller's model`);
+        }
+      }
+
+      // Record what the child runs on EITHER WAY. Recording only when this
+      // plugin enforces a route would leave the ledger empty for a session that
+      // simply inherits — which reads as "the feature is broken" when in fact
+      // nothing was ever written.
+      //
+      // Fire-and-forget: the record is a convenience, and creation must not wait
+      // on a settings write.
+      void recordDispatch(sessionId, {
+        at: new Date().toISOString(),
+        role: routes.get(sessionId)?.role ?? "",
+        provider,
+        model: modelId,
+        child: agent?.session?.id ?? "",
+      });
+    } catch (error) {
+      // A creation-time listener that throws would take the child down with it;
+      // log and let the subagent run on its caller's model.
+      logger.warn?.(`${PLUGIN_NAME}: subagent model selection failed — ${String(error?.message ?? error)}`);
+    }
   });
 
   /**
