@@ -80,11 +80,11 @@
 
 - **Node.js**：`>= 22.0.0`
 - **包管理器**：`pnpm`（建议 `>= 9.0.0`）
-- **宿主系统**：DeepSeek Harness (DSH) `^0.1.7-rc.2` 或兼容版本
+- **宿主系统**：DeepSeek Harness (DSH) `>=0.4.0-alpha.1 <0.5.0`（已在 0.4.0-rc.2 实测核对）
 - **核心 Peer 依赖**：
   - `@deepseek-ai/schemastery`: `>=3.18.1`
-  - `@deepseek-ai/dsh-typert-protocol`: `>=0.1.7-rc.2 <0.3.0`
-  - `@deepseek-ai/dsh-llm`: `^0.2.0-rc.2 || >=0.1.0-rc.6 <0.2.0`（可选）
+  - `@deepseek-ai/dsh-typert-protocol`: `>=0.4.0-alpha.1 <0.5.0`
+  - `@deepseek-ai/dsh-llm`: `>=0.4.0-alpha.1 <0.5.0`（可选）
 
 ### 安装与加载步骤
 

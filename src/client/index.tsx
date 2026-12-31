@@ -55,7 +55,10 @@ export const name = 'dsh-subagent-custom'
 // `session` before that (kept as a fallback read in the picker). Both belong
 // at the plugin's own gate, not in a nested inject: a nested inject that never
 // resolves would silently skip the registrations below.
-export const inject = ['slots', 'locale', 'remote', 'remote.session', 'remote.models']
+//
+// DSH 0.4.0-alpha.1 (Cordis 4.3) spells associated service keys with a colon:
+// `remote:<namespace>`. Property access (`ctx.remote.session`) is unchanged.
+export const inject = ['slots', 'locale', 'remote', 'remote:session', 'remote:models']
 
 /**
  * DSH 0.1.7+ — the plugin manager page asks for this row's configuration.
@@ -290,7 +293,7 @@ export async function apply(ctx: any) {
   // its own reads return nothing and its writes are dropped.
   try {
     await ctx.remote.$mount(CONTRIBUTION)
-    pickerService = ctx.get('remote.subagent-custom')
+    pickerService = ctx.get('remote:subagent-custom')
   } catch {
     // A failed mount costs the selector, never the routing half.
   }

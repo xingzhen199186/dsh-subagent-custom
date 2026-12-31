@@ -2,6 +2,30 @@
 
 > 版本号以 `package.json` 与 npm 上的 `latest` 为准；本项目仍在持续改进。以下按日期记录每次改动。
 
+### 2026-12-31
+
+#### Changed
+- **DSH 0.4.0-rc.2 (Cordis 4.3): associated service keys now use `:`.** The
+  client's `inject` list declares `remote:session` and `remote:models`, and the
+  plugin's own namespace is resolved with `ctx.get('remote:subagent-custom')`.
+  Cordis 4.3 still silently normalises the old `remote.<namespace>` spelling,
+  but that bridge is temporary. Property access (`ctx.remote.models.catalog()`)
+  is unchanged.
+- **Peer ranges now target the DSH 0.4 line**: `@deepseek-ai/dsh-llm` and
+  `@deepseek-ai/dsh-typert-protocol` declare `>=0.4.0-alpha.1 <0.5.0` (before:
+  `>=0.2.0-rc.2 <0.4.0` and `>=0.1.7-rc.2 <0.4.0`). `0.4.0-rc.2` already passed
+  the old `<0.4.0` range only because a prerelease sorts before its release;
+  0.4.0 final would have been refused. The README peer section matches.
+- Verified against the installed DSH 0.4.0-rc.2: `agent/pre-step`,
+  `agent/created`, `agent.model.current/select()`,
+  `subagentModelSelection.allowedRoutes()`, `remote.models.catalog()` /
+  `modelController.catalog()`, the client slots and `configForms`,
+  `remote.$mount` / `$on`, and the forwarded `settings/document-updated` event
+  are unchanged. `ctx.on(..., { prepend: true })` already used the
+  `EventOptions` object form. Other 0.4.0 guide items (`ctx.agents.create`,
+  `std:timer`, `session/searchStream`, Workspace Files, Forge, input triggers,
+  `client-commands`) are not used by this plugin.
+
 ### 2026-12-29
 
 #### Fixed

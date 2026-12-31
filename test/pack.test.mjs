@@ -10,7 +10,7 @@
  * `tar` is used directly — bsdtar ships with Windows 10+.
  */
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -62,6 +62,14 @@ test("packaging: the packed tarball ships every runtime module and loads", { tim
     // `Config`/`name`/`inject`; the named exports are the contract.
     assert.equal(packed.default, undefined, "no default export: the Loader would drop Config");
     assert.ok("Config" in packed, "the Config export is part of the plugin surface");
+
+    // DSH 0.4.0 (Cordis 4.3): associated service keys use `:`. The old dot
+    // spelling only survives through a temporary normaliser, so the shipped
+    // client bundle must name the colon keys.
+    const clientBundle = await readFile(join(unpacked, "package", "lib", "client.js"), "utf8");
+    for (const key of ["remote:session", "remote:models", "remote:subagent-custom"]) {
+      assert.ok(clientBundle.includes(key), `client bundle must use "${key}" (Cordis associated service key)`);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

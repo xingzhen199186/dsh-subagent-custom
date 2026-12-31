@@ -106,7 +106,7 @@ export async function readDispatches(service: any, sessionId: string | undefined
  * `service` is the RESOLVED namespace service, never the gateway: reaching a
  * namespace through `ctx.remote.<ns>` demands that name in the inject list, and
  * this namespace only comes into existence when the client mounts its
- * contribution — declaring it up front would deadlock. `ctx.get('remote.<ns>')`
+ * contribution — declaring it up front would deadlock. `ctx.get('remote:<ns>')`
  * after the mount is the supported route, and passing the gateway here instead
  * is what silently dropped every read and write.
  *
